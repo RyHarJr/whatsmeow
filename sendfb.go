@@ -12,6 +12,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"maps"
 	"runtime"
 	"sync"
 	"time"
@@ -202,10 +203,17 @@ func (cli *Client) SendFBMessage(
 	expectedPHash := ag.OptionalString("phash")
 	if len(expectedPHash) > 0 && phash != expectedPHash {
 		cli.Log.Warnf("Server returned different participant list hash when sending to %s. Some devices may not have received the message.", to)
-		// TODO also invalidate device list caches
-		cli.groupCacheLock.Lock()
-		delete(cli.groupCache, to)
-		cli.groupCacheLock.Unlock()
+		switch to.Server {
+		case types.GroupServer:
+			// TODO also invalidate device list caches
+			cli.groupCacheLock.Lock()
+			delete(cli.groupCache, to)
+			cli.groupCacheLock.Unlock()
+		case types.DefaultUserServer, types.MessengerServer:
+			cli.userDevicesCacheLock.Lock()
+			delete(cli.userDevicesCache, to)
+			cli.userDevicesCacheLock.Unlock()
+		}
 	}
 	return
 }
@@ -239,7 +247,7 @@ func (cli *Client) sendGroupV3(
 		return "", nil, fmt.Errorf("failed to create sender key distribution message to send %s to %s: %w", id, to, err)
 	}
 	skdm := &waMsgTransport.MessageTransport_Protocol_Ancillary_SenderKeyDistributionMessage{
-		GroupID:                             proto.String(to.String()),
+		GroupID:                             new(to.String()),
 		AxolotlSenderKeyDistributionMessage: signalSKDMessage.Serialize(),
 	}
 
@@ -468,8 +476,8 @@ func (cli *Client) prepareMessageNodeV3(
 	}
 
 	dsm := &waMsgTransport.MessageTransport_Protocol_Integral_DeviceSentMessage{
-		DestinationJID: proto.String(to.String()),
-		Phash:          proto.String(""),
+		DestinationJID: new(to.String()),
+		Phash:          new(""),
 	}
 
 	start = time.Now()
@@ -691,7 +699,7 @@ func (cli *Client) encryptMessageForDeviceV3(
 	if ciphertext.Type() == protocol.PREKEY_TYPE {
 		encAttrs["type"] = "pkmsg"
 	}
-	copyAttrs(extraAttrs, encAttrs)
+	maps.Copy(encAttrs, extraAttrs)
 
 	return &waBinary.Node{
 		Tag:     "enc",
